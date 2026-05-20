@@ -1,0 +1,44 @@
+Incident Report: Asset Tracking Anomaly Detection via IoT Sensor Telemetry (KQL)
+
+I. Executive Summary
+A critical discrepancy was identified within the organization's physical asset management system. While a high-value artifact was digitally reported missing (RFID failure/detachment), 
+the physical integrity of the storage environment remained uncompromised. This investigation utilized Azure Data Explorer and Kusto Query Language (KQL) to analyze large-scale IoT sensor 
+telemetry, successfully bypassing global sensor measurement skew to pinpoint the exact physical location of the unlogged asset.
+
+II. Hypothesis & Environment
+
+Data Sources: Books (Asset Baseline Database) and Shelves (IoT Gravity Sensor Telemetry).
+
+Investigation Hypothesis: According to the law of conservation of mass, if an asset loses its digital RFID tag but remains physically present, the actual physical weight measured by the shelf's 
+gravity sensor will exceed the expected combined weight of all actively scanned RFIDs.
+
+Environmental Constraint (The Skew): IoT gravity sensors in the legacy environment exhibited a systemic, global scaling variance (Skew Percentage). Therefore, calculating absolute weight 
+differences would yield false negatives. The detection logic required establishing a relative calibration baseline.
+
+III. Methodology & Query Logic
+To isolate the anomaly, the raw telemetry arrays were expanded and enriched with asset data. A calibration ratio was calculated to normalize the sensor skew across all endpoints.
+
+KQL Code
+// 1. Array Expansion & Data Enrichment
+Shelves
+| mv-expand rf_id = rf_ids to typeof(string)
+| join kind=inner Books on rf_id
+
+// 2. Baseline Calculation for Expected Mass
+| summarize ExpectedWeight = sum(weight_gram) by shelf, total_weight
+
+// 3. Sensor Skew Calibration & Anomaly Detection
+// Calculate the global baseline ratio for the IoT sensors
+| extend MeasuredRatio = todouble(total_weight) / ExpectedWeight
+// Inject the known mass of the missing asset (1764g) to test for baseline normalization
+| extend RatioWithAssetAdded = todouble(total_weight) / (ExpectedWeight + 1764)
+
+// 4. Isolate the Anomaly
+| order by MeasuredRatio desc
+IV. Conclusion & Remediation
+
+Findings: The algorithmic calibration successfully exposed the compromised shelf. While its MeasuredRatio initially presented as a significant outlier, 
+injecting the missing asset's mass (1764g) into the denominator caused its ratio to perfectly align with the global environmental sensor baseline, confirming the asset's physical presence on that specific shelf.
+
+Security & Operations Recommendations: 1. Implement a firmware-level calibration for the current IoT weight sensors.
+2. Deploy an automated detection rule within the SIEM (e.g., Microsoft Sentinel): Trigger an immediate physical audit ticket if the MeasuredRatio of any tracking zone deviates from the global baseline by more than 1.5%.

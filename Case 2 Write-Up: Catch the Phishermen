@@ -1,0 +1,59 @@
+Case Write-Up: Catch the Phishermen
+Challenge: Kusto Detective Agency
+Objective: Identify the source phone number of a widespread phishing campaign using telecommunications logs.
+
+Executive Summary
+The objective of this investigation was to pinpoint a malicious actor responsible for a sudden spike in phishing calls within a municipal area. 
+The provided dataset, PhoneCalls, contained a log of network events including connection and disconnection details. By analyzing caller behavior—specifically
+the combination of hidden caller IDs and an abnormally high rate of calls being abruptly terminated by the recipient—the source of the phishing campaign was successfully isolated.
+
+Threat Actor Profile & Behavioral Indicators
+Initial analysis assumed the phisherman could be identified solely by a high volume of outbound calls to unique destinations with a hidden caller ID (IsHidden == true). 
+However, executing a simple distinct count (dcount) on the destination numbers yielded inconclusive results, indicating that high volume alone was insufficient to distinguish
+the scammer from other heavy network users.
+
+A closer review of the case briefing provided a critical behavioral clue: citizens were "fed up" with the calls. In telecommunications data, this frustration translates 
+to the recipient (the Destination) abruptly terminating the call.
+
+Therefore, the definitive fingerprint of the phisherman consists of three overlapping criteria:
+
+Concealment: The caller intentionally hides their origin number.
+
+Event Correlation: The call successfully connects but is rapidly disconnected.
+
+Termination Source: The call is explicitly disconnected by the receiving party.
+
+Methodology and KQL Execution
+To extract this information, the JSON payload within the Properties column had to be parsed and evaluated across two distinct EventType states: Connect and Disconnect.
+These two events are bound together by a unique CallConnectionId.
+
+The optimal approach utilizes an inner join to correlate the initiation of a hidden call with its specific termination reason.
+
+The Solution Query:
+
+KQL coding:
+
+PhoneCalls
+// Step 1: Filter for established connections and parse the origin data
+| where EventType == "Connect"
+| extend CallProps = parse_json(Properties)
+| extend Origin = tostring(CallProps.Origin)
+| extend IsHidden = tobool(CallProps.IsHidden)
+// Step 2: Isolate calls where the caller ID is intentionally hidden
+| where IsHidden == true
+// Step 3: Join with disconnection events using the unique CallConnectionId
+| join kind=inner (
+    PhoneCalls
+    | where EventType == "Disconnect"
+    | extend CallProps = parse_json(Properties)
+    | extend DisconnectedBy = tostring(CallProps.DisconnectedBy)
+    // Step 4: Isolate calls that were actively hung up by the recipient
+    | where DisconnectedBy == "Destination"
+) on CallConnectionId
+// Step 5: Aggregate the data to find the highest offender
+| summarize HungUpCount = count() by Origin
+// Step 6: Sort descending to isolate the primary threat actor
+| top 10 by HungUpCount desc
+Conclusion
+Executing the query above aggregates the dataset based on the identified behavioral fingerprint. The results will display a single Origin phone number at the top of the 
+list with a statistically disproportionate number of HungUpCount events compared to the rest of the network. This outlier is the definitive source of the phishing campaign.
